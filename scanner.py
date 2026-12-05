@@ -799,7 +799,7 @@ def export_html(database: Path, destination: Path, source_root_override: Path | 
         tracks_by_book.setdefault(track["book_id"], []).append(track)
     series: dict[tuple[str, str], list[sqlite3.Row]] = {}
     for book in books:
-        library_name = Path(book["root_path"]).name or "Uncategorized"
+        library_name = book["root_path"]
         series_heading = book["author_folder"] or "Uncategorized"
         series.setdefault((library_name, series_heading), []).append(book)
 
@@ -816,6 +816,7 @@ h1 { margin: .2rem 0 .8rem; font-size: 1.5rem; } h3 { margin: 0 0 .5rem; font-si
 .library > h2 { margin: 0; padding: .45rem .65rem; font-size: 1.3rem; background: #cfe6ff; color: #17212b; border-radius: .25rem; }
 .series-heading { display: flex; align-items: center; min-height: 1.6rem; padding: .4rem .6rem; font-size: 1.15rem; background: #99ffcc; color: #17221d; border-radius: .25rem; }
 .series-heading h3 { margin: 0; font-size: inherit; }.series-link { color: inherit; cursor: pointer; text-decoration: underline; }.series-complete-badge { display: block; height: 1.6rem; width: auto; max-width: 2.15rem; margin-left: auto; object-fit: contain; transform: scale(2.0); transform-origin: right center; }
+.series-badges { display: flex; align-items: center; gap: 2.4rem; margin-left: auto; padding-left: 2.4rem; }.series-badges .series-complete-badge { margin-left: 0; }
 .covers { display: grid; grid-template-columns: repeat(5, minmax(0, 200px)); justify-content: start; gap: .55rem; padding: .65rem 0; }
 .book-card { min-width: 0; text-align: center; } .cover-button { border: 0; background: transparent; cursor: pointer; padding: 0; width: 100%; }
 .cover, .no-cover { box-sizing: border-box; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; border-radius: .3rem; box-shadow: 0 1px 4px #0006; }
@@ -844,15 +845,9 @@ function closeDetails(id) {
 <body>
 <h1>Audiobook Catalog</h1>
 """]
-    current_library: str | None = None
     for series_index, (library_name, heading) in enumerate(
-        sorted(series, key=lambda item: (item[0].casefold(), item[1].casefold()))
+        sorted(series, key=lambda item: (item[1].casefold(), item[0].casefold()))
     ):
-        if library_name != current_library:
-            if current_library is not None:
-                document.append('</section>')
-            document.append(f'<section class="library"><h2>{html_escape(library_name)}</h2>')
-            current_library = library_name
         books_in_series = series[(library_name, heading)]
         series_record = books_in_series[0]
         series_info_path = series_record["series_info_path"]
@@ -872,6 +867,10 @@ function closeDetails(id) {
             f'alt="Series {html_escape(series_status)}">'
             if badge_filename else ''
         )
+        if "nonfiction" in (series_record["root_path"] + "/" + series_record["book_path"]).casefold():
+            badge_html += '<img class="series-complete-badge" src="zz_catalog_files/nonfiction_small.png" alt="Nonfiction">'
+        if badge_html:
+            badge_html = f'<span class="series-badges">{badge_html}</span>'
         document.append(
             f'<section class="series"><div class="series-heading"><h3>{heading_html}</h3>{badge_html}</div>'
         )
@@ -944,8 +943,17 @@ function closeDetails(id) {
                 f'</div></div><details class="tracks"><summary>Tracks ({book["track_count"]})</summary><ol>{track_list}</ol></details></article>'
             )
         document.append('</section>')
-    if current_library is not None:
-        document.append('</section>')
+    total_duration = sum(track["duration_seconds"] or 0 for track in track_rows)
+    total_size = sum(track["size_bytes"] or 0 for track in track_rows)
+    total_minutes = round(total_duration / 60)
+    days, remaining_minutes = divmod(total_minutes, 24 * 60)
+    hours, minutes = divmod(remaining_minutes, 60)
+    document.append(
+        f'<section class="statistics"><h2>Catalog statistics</h2>'
+        f'<p>Tracks: {len(track_rows):,} &middot; Books: {len(books):,} &middot; '
+        f'Series: {len(series):,} &middot; Total time: {days:,} days, {hours} hours, {minutes} minutes &middot; '
+        f'Total size: {total_size / (1024 ** 3):,.2f} GB</p></section>'
+    )
     document.append('</body></html>\n')
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text('\n'.join(document), encoding='utf-8')
