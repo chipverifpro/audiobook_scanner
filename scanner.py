@@ -867,8 +867,11 @@ function closeDetails(id) {
             f'alt="Series {html_escape(series_status)}">'
             if badge_filename else ''
         )
-        if "nonfiction" in (series_record["root_path"] + "/" + series_record["book_path"]).casefold():
+        series_path = (series_record["root_path"] + "/" + series_record["book_path"]).casefold()
+        if "nonfiction" in series_path:
             badge_html += '<img class="series-complete-badge" src="zz_catalog_files/nonfiction_small.png" alt="Nonfiction">'
+        if "librivox" in series_path or "gutenberg" in series_path:
+            badge_html += '<img class="series-complete-badge" src="zz_catalog_files/public_domain_small.png" alt="Public domain">'
         if badge_html:
             badge_html = f'<span class="series-badges">{badge_html}</span>'
         document.append(
