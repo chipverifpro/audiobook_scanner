@@ -118,20 +118,26 @@ def _normalise_tags(tags: Any) -> tuple[dict[str, list[str]], dict[str, list[str
     # ID3 frame IDs plus common easy-tag names permit MP3 and future formats.
     lower = {key.lower(): value for key, value in raw.items()}
     fields = {
-        "title": _first(raw, "TIT2", "title") or lower.get("title", []),
-        "album": _first(raw, "TALB", "album") or lower.get("album", []),
-        "artist": _first(raw, "TPE1", "artist") or lower.get("artist", []),
-        "album_artist": _first(raw, "TPE2", "albumartist", "album artist") or lower.get("albumartist", []),
-        "narrator": _first(raw, "TCOM", "composer") or lower.get("composer", []),
-        "genre": _first(raw, "TCON", "genre") or lower.get("genre", []),
-        "year": _first(raw, "TDRC", "TYER", "date", "year") or lower.get("date", []) or lower.get("year", []),
-        "track_number": _first(raw, "TRCK", "tracknumber") or lower.get("tracknumber", []),
-        "disc_number": _first(raw, "TPOS", "discnumber") or lower.get("discnumber", []),
-        "description": _first(raw, "COMM::eng", "comment") or lower.get("comment", []),
+        "title": _first(raw, "TIT2", "title", "©nam") or lower.get("title", []),
+        "album": _first(raw, "TALB", "album", "©alb") or lower.get("album", []),
+        "artist": _first(raw, "TPE1", "artist", "©ART") or lower.get("artist", []),
+        "album_artist": _first(raw, "TPE2", "albumartist", "album artist", "aART") or lower.get("albumartist", []),
+        "narrator": _first(raw, "TCOM", "composer", "©wrt") or lower.get("composer", []),
+        "genre": _first(raw, "TCON", "genre", "©gen") or lower.get("genre", []),
+        "year": _first(raw, "TDRC", "TYER", "date", "year", "©day") or lower.get("date", []) or lower.get("year", []),
+        "track_number": _first(raw, "TRCK", "tracknumber", "trkn") or lower.get("tracknumber", []),
+        "disc_number": _first(raw, "TPOS", "discnumber", "disk") or lower.get("discnumber", []),
+        "description": _first(raw, "COMM::eng", "comment", "desc", "ldes", "©cmt") or lower.get("comment", []),
         "series": _first(raw, "MVNM", "series") or lower.get("series", []),
         "series_part": _first(raw, "MVIN", "series-part", "seriespart") or lower.get("series-part", []),
         "language": _first(raw, "TLAN", "language") or lower.get("language", []),
     }
+    for field in ("track_number", "disc_number"):
+        converted = []
+        for value in fields[field]:
+            match = re.fullmatch(r"\(\s*(\d+)\s*,\s*(\d+)\s*\)", value)
+            converted.append(f"{match[1]}/{match[2]}" if match and int(match[2]) else match[1] if match else value)
+        fields[field] = converted
     # Custom TXXX frames are commonly used for audiobook series metadata.
     for key, value in raw.items():
         upper = key.upper()
@@ -497,6 +503,21 @@ def scan(
                 if not force and unchanged(connection, source, pseudo):
                     totals["unchanged"] += 1
                     update_book_cover(connection, source, book_path, cover_image_path)
+                    if path.suffix.lower() in {".m4a", ".m4b"}:
+                        row = connection.execute("""
+                          SELECT t.id, t.raw_tags_json, t.values_json FROM tracks t
+                          JOIN books b ON b.id=t.book_id
+                          WHERE b.source_id=? AND t.relative_path=?
+                        """, (source, relative)).fetchone()
+                        values, _ = _normalise_tags(json.loads(row["raw_tags_json"]))
+                        old_values = json.loads(row["values_json"])
+                        values = {**old_values, **values}
+                        if description_override.text is not None:
+                            values["description"] = old_values.get("description", [])
+                        if values != old_values:
+                            connection.execute("UPDATE tracks SET values_json=? WHERE id=?", (
+                                json.dumps(values, ensure_ascii=False, sort_keys=True), row["id"],
+                            ))
                     if progress_every and totals["found"] % progress_every == 0:
                         report_progress(totals)
                     continue
