@@ -971,11 +971,20 @@ function closeDetails(id) {
     total_size = sum(track["size_bytes"] or 0 for track in track_rows)
     total_minutes = round(total_duration / 60)
     days, remaining_minutes = divmod(total_minutes, 24 * 60)
+    years, days = divmod(days, 365)
+    months, days = divmod(days, 30)
     hours, minutes = divmod(remaining_minutes, 60)
+    time_parts = []
+    if years:
+        time_parts.append(f'{years:,} {"year" if years == 1 else "years"}')
+    if months:
+        time_parts.append(f'{months} {"month" if months == 1 else "months"}')
+    time_parts.extend((f'{days} days', f'{hours} hours', f'{minutes} minutes'))
+    total_time = ', '.join(time_parts)
     document.append(
-        f'<section class="statistics"><h2>Catalog statistics</h2>'
+        f'<hr><section class="statistics"><h2>Catalog statistics</h2>'
         f'<p>Tracks: {len(track_rows):,} &middot; Books: {len(books):,} &middot; '
-        f'Series: {len(series):,} &middot; Total time: {days:,} days, {hours} hours, {minutes} minutes &middot; '
+        f'Series: {len(series):,} &middot; Total time: {total_time} &middot; '
         f'Total size: {total_size / (1024 ** 3):,.2f} GB</p></section>'
     )
     document.append('</body></html>\n')
