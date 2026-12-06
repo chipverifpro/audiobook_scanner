@@ -123,11 +123,11 @@ this library's directory structure. Each track keeps both normalised catalogue
 fields and the raw Mutagen tag map (as JSON), preventing rare ID3 frames from
 being discarded. XML is a derived, portable snapshot.
 
-Place an optional UTF-8 `description.html` or `description.txt` directly in a
+Place an optional UTF-8 `description.html`, `description.txt`, or `contents.txt` directly in a
 book folder to replace the ID3-derived description for every track in that
 folder. This supports long or corrected descriptions; an empty file
-intentionally clears the ID3 comment. If both files exist, `description.html`
-takes precedence. The scanner detects changes to the selected file during
+intentionally clears the ID3 comment. If multiple files exist, `description.html`
+takes precedence, followed by `description.txt`, then `contents.txt`. The scanner detects changes to the selected file during
 incremental scans.
 
 Place an optional UTF-8 `series.html` or `series.txt` directly in a top-level

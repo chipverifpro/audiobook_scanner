@@ -175,11 +175,11 @@ def find_cover_image(book_directory: Path, root: Path) -> str | None:
 
 
 def read_description_override(book_directory: Path, root: Path) -> DescriptionOverride:
-    """Read an optional book-folder description.html or description.txt."""
+    """Read an optional book-folder description or contents file."""
     description_path: Path | None = None
     stat = None
-    # HTML wins when both exist because it explicitly expresses formatted content.
-    for filename in ("description.html", "description.txt"):
+    # Preserve the existing description-file precedence when multiple files exist.
+    for filename in ("description.html", "description.txt", "contents.txt"):
         candidate = book_directory / filename
         try:
             stat = candidate.stat()
