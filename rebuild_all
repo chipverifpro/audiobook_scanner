@@ -11,6 +11,13 @@ echo "Scanning LibriVox, about 120 books..."
 python scanner.py scan /Volumes/OtterCloud/Audiobooks/LibriVox
 echo "Scanning Podcast, about 10 books..."
 python scanner.py scan /Volumes/OtterCloud/Audiobooks/Podcast
+echo "Scanning Poetry, about 10 books..."
+python scanner.py scan /Volumes/OtterCloud/Audiobooks/Poetry
+echo "Scanning Children, about 50 books..."
+python scanner.py scan /Volumes/OtterCloud/Audiobooks/Children
+echo "Scanning Movie Audio, about 10 books..."
+python scanner.py scan /Volumes/OtterCloud/Audiobooks/DVD\ Movie\ Audio
+
 echo "Generating catalog.html"
 python scanner.py export-html /Volumes/OtterCloud/Audiobooks/catalog.html --source-root /Volumes/OtterCloud/Audiobooks
 echo "Generating book_list.txt"

@@ -34,8 +34,8 @@ Audiobooks/
     library_icon.png
 </pre>
 Inside the Author - series folder, you should have a series.txt file.  The first
-word in this file should be one of COMPLETE, MISSING, ONGOING, SOLO, BROKEN, or
-PODCAST.  After that, it can be any combination of text/html.  Formatted text is
+line can contain badge keywords such as COMPLETE, FICTION, and PODCAST. Prefix
+a keyword with `-` to exclude that badge. After that, it can be any combination of text/html.  Formatted text is
 ok as whitespace is preserved when rendering the webpage.
 
 Inside the Book folder, there should be a cover.png or cover.jpg file of at least
@@ -134,15 +134,13 @@ Place an optional UTF-8 `series.html` or `series.txt` directly in a top-level
 `Author - Series` folder to record information for the series as a whole. Its
 source-relative filename and contents are stored once in the `series_info`
 database table.
-The first word of the selected file is case-insensitive and may be `COMPLETE`,
-`SOLO`, `ONGOING`, `MISSING`, or `BROKEN`; it is stored as the mutually
-exclusive series status. `COMPLETE` also sets the existing `is_complete` flag
-to `1`. When both files exist, `series.html` takes precedence. The HTML export
-displays the corresponding badge in the series header and makes that header a
-link which opens the stored series information, without reading the network
-drive again.
-The recognized status word and whitespace immediately following it are removed
-from the stored/displayed series text.
+The first line can include any number of case-insensitive badge keywords:
+`CHILDREN` (or `CHIDREN`), `FICTION`, `MOVIE`, `NONFICTION`, `POETRY`,
+`PUBLIC`, `PODCAST`, `BROKEN`, `MISSING`, `ONGOING`, `COMPLETE`, and `SOLO`.
+Prefix one with `-` to suppress it, including a badge inferred from the path.
+If a keyword appears more than once, the last occurrence wins. Recognized
+keywords are removed from the stored series text; other text is retained.
+When both files exist, `series.html` takes precedence.
 
 ## Other functions supported
 

@@ -26,7 +26,7 @@ from mutagen import File as MutagenFile
 from mutagen import MutagenError
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 AUDIO_SUFFIXES = {".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus", ".wma", ".aac"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 SERIES_BADGE_FILENAMES = {
@@ -35,6 +35,13 @@ SERIES_BADGE_FILENAMES = {
     "ongoing": "ongoing_small.png",
     "missing": "missing_small.png",
     "broken": "broken_small.png",
+    "children": "children_small.png", 
+    "fiction": "fiction_small.png",
+    "movie": "movie_audio_small.png", 
+    "nonfiction": "nonfiction_small.png",
+    "poetry": "poetry_small.png", 
+    "public": "public_domain_small.png",
+    "podcast": "podcast_small.png",
 }
 
 
@@ -56,6 +63,7 @@ class SeriesInfo:
     is_complete: bool
     status: str | None
     text: str | None
+    badges: dict[str, bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -211,18 +219,24 @@ def read_series_info(series_directory: Path, root: Path) -> SeriesInfo:
             text = candidate.read_text(encoding="utf-8-sig", errors="replace")
         except OSError as exc:
             raise RuntimeError(f"cannot read {filename}: {exc}") from exc
-        first_word = re.match(r"\s*([A-Za-z]+)\b[ \t\r\n]*", text)
-        status = first_word.group(1).casefold() if first_word else None
-        if status not in {"complete", "solo", "ongoing", "missing", "broken"}:
-            status = None
-        # Status markers control the badge but should not appear at the start
-        # of the overview shown in the generated catalogue.
-        stored_text = text[first_word.end():] if status and first_word else text
+        first_line, separator, remainder = text.partition("\n")
+        badges: dict[str, bool] = {}
+        def remove_badge(match: re.Match[str]) -> str:
+            name = match.group(2).casefold()
+            name = "children" if name == "chidren" else name
+            if name not in SERIES_BADGE_FILENAMES:
+                return match.group(0)
+            badges[name] = not bool(match.group(1))
+            return ""
+        cleaned = re.sub(r"(?<![\w-])(-?)([A-Za-z]+)(?![\w-])", remove_badge, first_line)
+        stored_text = (cleaned.strip() + (separator if cleaned.strip() else "") + remainder) if badges else text
+        status = next((name for name in ("complete", "solo", "ongoing", "missing", "broken") if badges.get(name)), None)
         return SeriesInfo(
             str(candidate.relative_to(root)),
             status == "complete",
             status,
             stored_text,
+            badges,
         )
     return SeriesInfo(None, False, None, None)
 
@@ -283,7 +297,7 @@ def open_database(path: Path) -> sqlite3.Connection:
         );
         CREATE TABLE IF NOT EXISTS series_info (
           source_id INTEGER NOT NULL REFERENCES catalog_sources(id),
-          series_path TEXT NOT NULL, info_path TEXT, info_text TEXT, status TEXT,
+          series_path TEXT NOT NULL, info_path TEXT, info_text TEXT, status TEXT, badges_json TEXT,
           is_complete INTEGER NOT NULL DEFAULT 0
             CHECK(is_complete IN (0, 1)),
           PRIMARY KEY(source_id, series_path)
@@ -320,6 +334,8 @@ def open_database(path: Path) -> sqlite3.Connection:
         connection.execute("ALTER TABLE series_info ADD COLUMN info_text TEXT")
     if "status" not in series_columns:
         connection.execute("ALTER TABLE series_info ADD COLUMN status TEXT")
+    if "badges_json" not in series_columns:
+        connection.execute("ALTER TABLE series_info ADD COLUMN badges_json TEXT")
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return connection
 
@@ -358,10 +374,10 @@ def store_series_info(
     info: SeriesInfo,
 ) -> None:
     connection.execute("""
-      INSERT INTO series_info(source_id, series_path, info_path, info_text, status, is_complete) VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO series_info(source_id, series_path, info_path, info_text, status, is_complete, badges_json) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(source_id, series_path) DO UPDATE SET info_path=excluded.info_path,
-      info_text=excluded.info_text, status=excluded.status, is_complete=excluded.is_complete
-    """, (source, series_path, info.info_path, info.text, info.status, int(info.is_complete)))
+      info_text=excluded.info_text, status=excluded.status, is_complete=excluded.is_complete, badges_json=excluded.badges_json
+    """, (source, series_path, info.info_path, info.text, info.status, int(info.is_complete), json.dumps(info.badges) if info.badges is not None else None))
 
 
 def store_result(connection: sqlite3.Connection, source: int, result: ScanResult, now: str) -> None:
@@ -798,7 +814,7 @@ def export_html(database: Path, destination: Path, source_root_override: Path | 
           )
           SELECT b.id AS book_id, s.root_path, b.book_path, b.author_folder, b.series_folder,
                  b.cover_image_path, si.info_path AS series_info_path,
-                 si.info_text AS series_info_text, si.status AS series_status,
+                 si.info_text AS series_info_text, si.status AS series_status, si.badges_json AS series_badges_json,
                  si.is_complete AS series_is_complete,
                  r.relative_path, r.codec, r.values_json, r.track_count,
                  r.total_duration_seconds, r.total_size_bytes
@@ -881,18 +897,32 @@ function closeDetails(id) {
             )
         else:
             heading_html = html_escape(heading)
-        series_status = series_record["series_status"]
-        badge_filename = SERIES_BADGE_FILENAMES.get(series_status)
-        badge_html = (
-            f'<img class="series-complete-badge" src="zz_catalog_files/{badge_filename}" '
-            f'alt="Series {html_escape(series_status)}">'
-            if badge_filename else ''
-        )
         series_path = (series_record["root_path"] + "/" + series_record["book_path"]).casefold()
+        active_badges: set[str] = set()
         if "nonfiction" in series_path:
-            badge_html += '<img class="series-complete-badge" src="zz_catalog_files/nonfiction_small.png" alt="Nonfiction">'
+            active_badges.add("nonfiction")
+        elif "fiction" in series_path:
+            active_badges.add("fiction")
         if "librivox" in series_path or "gutenberg" in series_path:
-            badge_html += '<img class="series-complete-badge" src="zz_catalog_files/public_domain_small.png" alt="Public domain">'
+            active_badges.add("public")
+        if "poetry" in series_path:
+            active_badges.add("poetry")
+        if "children" in series_path:
+            active_badges.add("children")
+        if "dvd" in series_path or "movie" in series_path:
+            active_badges.add("movie")
+        directives = json.loads(series_record["series_badges_json"]) if series_record["series_badges_json"] else {}
+        if series_record["series_badges_json"] is None and series_record["series_status"]:
+            directives[series_record["series_status"]] = True
+        for badge, enabled in directives.items():
+            if enabled:
+                active_badges.add(badge)
+            else:
+                active_badges.discard(badge)
+        badge_html = ''.join(
+            f'<img class="series-complete-badge" src="zz_catalog_files/{filename}" alt="{html_escape(badge.title())}">'
+            for badge, filename in SERIES_BADGE_FILENAMES.items() if badge in active_badges
+        )
         if badge_html:
             badge_html = f'<span class="series-badges">{badge_html}</span>'
         document.append(
