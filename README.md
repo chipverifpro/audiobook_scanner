@@ -154,6 +154,21 @@ source track.
 Author - Series folder heading is followed by its book folder names indented by
 five spaces. Both headings and book names are sorted alphabetically.
 
+Place `wanted.txt` in an Author - Series folder to list wanted books, one per
+line. An optional leading number may be decimal and use `.`, `)`, `-`, or `]`;
+the trailing date may be `2016`, `(2016)`, `[expected 2017]`, or `(TBD)`. Full scans update these
+entries, including folders with no audio files; `--limit` scans do not update
+them. Export a compact list using:
+
+```sh
+python scanner.py export-wanted-list wanted_list.txt
+```
+
+The list groups entries under alphabetized series folder names, preserving their
+order and formatting each entry as `1. Title (2016)`, with optional number and date.
+In the HTML catalog, a series with a scanned `wanted.txt` displays a clickable
+`zz_catalog_files/wanted_small.png` badge that opens its contents.
+
 `export-html` creates an interactive catalogue grouped by Author - Series
 folder. It uses up to five cover thumbnails per row; clicking a cover toggles
 that book's details. Series headers with a `series.html` or `series.txt` file

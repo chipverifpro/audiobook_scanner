@@ -22,4 +22,6 @@ echo "Generating catalog.html"
 python scanner.py export-html /Volumes/OtterCloud/Audiobooks/catalog.html --source-root /Volumes/OtterCloud/Audiobooks
 echo "Generating book_list.txt"
 python scanner.py export-book-list /Volumes/OtterCloud/Audiobooks/book_list.txt
+echo "Generating wanted_list.txt"
+python scanner.py export-wanted-list wanted_list.txt
 echo "Done."

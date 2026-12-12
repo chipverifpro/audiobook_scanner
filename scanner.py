@@ -26,7 +26,7 @@ from mutagen import File as MutagenFile
 from mutagen import MutagenError
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 AUDIO_SUFFIXES = {".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus", ".wma", ".aac"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 SERIES_BADGE_FILENAMES = {
@@ -302,6 +302,17 @@ def open_database(path: Path) -> sqlite3.Connection:
             CHECK(is_complete IN (0, 1)),
           PRIMARY KEY(source_id, series_path)
         );
+        CREATE TABLE IF NOT EXISTS wanted_books (
+          source_id INTEGER NOT NULL REFERENCES catalog_sources(id),
+          series_path TEXT NOT NULL, line_number INTEGER NOT NULL,
+          book_number INTEGER, title TEXT NOT NULL, year INTEGER, original_line TEXT NOT NULL,
+          PRIMARY KEY(source_id, series_path, line_number)
+        );
+        CREATE TABLE IF NOT EXISTS wanted_files (
+          source_id INTEGER NOT NULL REFERENCES catalog_sources(id),
+          series_path TEXT NOT NULL, contents TEXT NOT NULL,
+          PRIMARY KEY(source_id, series_path)
+        );
         CREATE TABLE IF NOT EXISTS tracks (
           id INTEGER PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id),
           relative_path TEXT NOT NULL, size_bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL,
@@ -459,6 +470,61 @@ def remove_missing_entries(
     return removed_tracks, removed_books, removed_series
 
 
+def parse_wanted_line(line: str) -> tuple[str | None, str, str | None]:
+    """Extract an optional numbered prefix and trailing date annotation."""
+    original = line.strip()
+    number_match = re.match(r"^(\d+(?:\.\d+)?)\s*(?:\.(?!\d)|[)\]\-])\s*", original)
+    if not number_match:
+        number_match = re.match(r"^(\d+\.\d+)\s+", original)
+    number = number_match.group(1) if number_match else None
+    title = original[number_match.end():] if number_match else original
+    year_match = re.search(r"(?:\s*\(([^()]*)\)|\s*\[([^\[\]]*)\]|\s+(\d{4}))\s*$", title)
+    year = next((group.strip() for group in year_match.groups() if group is not None), None) if year_match else None
+    if year_match:
+        title = title[:year_match.start()].strip()
+    return number, title.strip(), year
+
+
+def parse_wanted_books(text: str) -> list[tuple[int, str | None, str, str | None, str]]:
+    """Parse nonempty lines, retaining their original text for the wanted list."""
+    books = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        original = line.strip()
+        if not original:
+            continue
+        number, title, year = parse_wanted_line(original)
+        books.append((line_number, number, title.strip(), year, original))
+    return books
+
+
+def read_wanted_books(path: Path) -> list[tuple[int, str | None, str, str | None, str]]:
+    try:
+        return parse_wanted_books(path.read_text(encoding="utf-8-sig", errors="replace"))
+    except FileNotFoundError:
+        return []
+
+
+def scan_wanted_books(connection: sqlite3.Connection, source: int, root: Path) -> None:
+    """Replace wanted entries only after all series folders have been read."""
+    entries = []
+    files = []
+    for directory in root.iterdir():
+        if directory.is_dir() and not directory.name.startswith("._"):
+            try:
+                contents = (directory / "wanted.txt").read_text(encoding="utf-8-sig", errors="replace")
+            except FileNotFoundError:
+                continue
+            files.append((source, directory.name, contents))
+            entries.extend((source, directory.name, *book) for book in parse_wanted_books(contents))
+    connection.execute("DELETE FROM wanted_books WHERE source_id=?", (source,))
+    connection.execute("DELETE FROM wanted_files WHERE source_id=?", (source,))
+    connection.executemany("INSERT INTO wanted_files(source_id, series_path, contents) VALUES (?, ?, ?)", files)
+    connection.executemany("""
+      INSERT INTO wanted_books(source_id, series_path, line_number, book_number, title, year, original_line)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, entries)
+
+
 def scan(
     root: Path,
     database: Path,
@@ -549,6 +615,7 @@ def scan(
             if progress_every and totals["found"] % progress_every == 0:
                 report_progress(totals)
         if limit is None:
+            scan_wanted_books(connection, source, root)
             (
                 totals["removed_tracks"], totals["removed_books"], totals["removed_series"],
             ) = remove_missing_entries(connection, source, seen_track_paths)
@@ -661,6 +728,32 @@ def export_book_list(database: Path, destination: Path) -> int:
             lines.append(heading)
             for book_name in sorted(grouped[heading], key=str.casefold):
                 lines.append(f"     {book_name}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        return len(rows)
+    finally:
+        connection.close()
+
+
+def export_wanted_list(database: Path, destination: Path) -> int:
+    """Write a compact list of wanted books grouped by series folder."""
+    connection = open_database(database)
+    try:
+        rows = connection.execute("""
+          SELECT series_path, original_line FROM wanted_books
+          ORDER BY series_path COLLATE NOCASE, source_id, line_number
+        """).fetchall()
+        lines = []
+        heading = None
+        for row in rows:
+            if row["series_path"] != heading:
+                heading = row["series_path"]
+                lines.append(heading)
+            number, title, year = parse_wanted_line(row["original_line"])
+            formatted = (f"{number}. " if number else "") + title
+            if year:
+                formatted += f" ({year})"
+            lines.append(f"     {formatted}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
         return len(rows)
@@ -813,6 +906,7 @@ def export_html(database: Path, destination: Path, source_root_override: Path | 
             FROM tracks t
           )
           SELECT b.id AS book_id, s.root_path, b.book_path, b.author_folder, b.series_folder,
+                 wf.contents AS wanted_contents,
                  b.cover_image_path, si.info_path AS series_info_path,
                  si.info_text AS series_info_text, si.status AS series_status, si.badges_json AS series_badges_json,
                  si.is_complete AS series_is_complete,
@@ -821,6 +915,7 @@ def export_html(database: Path, destination: Path, source_root_override: Path | 
           FROM ranked_tracks r
           JOIN books b ON b.id=r.book_id JOIN catalog_sources s ON s.id=b.source_id
           LEFT JOIN series_info si ON si.source_id=b.source_id AND si.series_path=b.author_folder
+          LEFT JOIN wanted_files wf ON wf.source_id=b.source_id AND wf.series_path=b.author_folder
           WHERE r.track_order=1
           ORDER BY b.author_folder COLLATE NOCASE, b.book_path COLLATE NOCASE
         """).fetchall()
@@ -854,6 +949,7 @@ h1 { margin: .2rem 0 .8rem; font-size: 1.5rem; } h3 { margin: 0 0 .5rem; font-si
 .series-heading { display: flex; align-items: center; min-height: 1.6rem; padding: .4rem .6rem; font-size: 1.15rem; background: #99ffcc; color: #17221d; border-radius: .25rem; }
 .series-heading h3 { margin: 0; font-size: inherit; }.series-link { color: inherit; cursor: pointer; text-decoration: underline; }.series-complete-badge { display: block; height: 1.6rem; width: auto; max-width: 2.15rem; margin-left: auto; object-fit: contain; transform: scale(2.0); transform-origin: right center; }
 .series-badges { display: flex; align-items: center; gap: 2.4rem; margin-left: auto; padding-left: 2.4rem; }.series-badges .series-complete-badge { margin-left: 0; }
+.wanted-button { border: 0; padding: 0; background: transparent; cursor: pointer; }
 .covers { display: grid; grid-template-columns: repeat(5, minmax(0, 200px)); justify-content: start; gap: .55rem; padding: .65rem 0; }
 .book-card { min-width: 0; text-align: center; } .cover-button { border: 0; background: transparent; cursor: pointer; padding: 0; width: 100%; }
 .cover, .no-cover { box-sizing: border-box; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; border-radius: .3rem; box-shadow: 0 1px 4px #0006; }
@@ -901,7 +997,7 @@ function closeDetails(id) {
         active_badges: set[str] = set()
         if "nonfiction" in series_path:
             active_badges.add("nonfiction")
-        elif "fiction" in series_path:
+        elif "poetry" not in series_path:
             active_badges.add("fiction")
         if "librivox" in series_path or "gutenberg" in series_path:
             active_badges.add("public")
@@ -923,11 +1019,26 @@ function closeDetails(id) {
             f'<img class="series-complete-badge" src="zz_catalog_files/{filename}" alt="{html_escape(badge.title())}">'
             for badge, filename in SERIES_BADGE_FILENAMES.items() if badge in active_badges
         )
+        wanted_contents = series_record["wanted_contents"]
+        wanted_detail_id = f"wanted-{series_index}"
+        if wanted_contents is not None:
+            badge_html += (
+                f'<button class="wanted-button" type="button" onclick="toggleDetails(\'{wanted_detail_id}\')" '
+                f'aria-controls="{wanted_detail_id}" aria-label="Toggle wanted books">'
+                '<img class="series-complete-badge" src="zz_catalog_files/wanted_small.png" alt="Wanted books"></button>'
+            )
         if badge_html:
             badge_html = f'<span class="series-badges">{badge_html}</span>'
         document.append(
             f'<section class="series"><div class="series-heading"><h3>{heading_html}</h3>{badge_html}</div>'
         )
+        if wanted_contents is not None:
+            wanted_text = html_escape(wanted_contents) if wanted_contents else 'No wanted books listed.'
+            document.append(
+                f'<article class="series-detail" id="{wanted_detail_id}" hidden><button class="close-button" type="button" '
+                f'onclick="closeDetails(\'{wanted_detail_id}\')" aria-label="Close wanted books">&times;</button>'
+                f'<div class="series-description">{wanted_text}</div></article>'
+            )
         if series_info_path:
             series_text = series_record["series_info_text"] or ''
             series_html = sanitize_description_html(series_text) if series_text else 'No series information available.'
@@ -1046,6 +1157,10 @@ def main(argv: list[str] | None = None) -> int:
     book_list_parser.add_argument("--database", type=Path, default=DEFAULT_DATABASE,
                                   help=f"local SQLite catalogue (default: {DEFAULT_DATABASE})")
     book_list_parser.add_argument("destination", type=Path)
+    wanted_list_parser = subcommands.add_parser("export-wanted-list", help="write a list of wanted books")
+    wanted_list_parser.add_argument("--database", type=Path, default=DEFAULT_DATABASE,
+                                    help=f"local SQLite catalogue (default: {DEFAULT_DATABASE})")
+    wanted_list_parser.add_argument("destination", type=Path)
     html_parser = subcommands.add_parser("export-html", help="write an interactive HTML catalogue")
     html_parser.add_argument("--database", type=Path, default=DEFAULT_DATABASE,
                              help=f"local SQLite catalogue (default: {DEFAULT_DATABASE})")
@@ -1073,6 +1188,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "export-book-list":
         count = export_book_list(args.database, args.destination)
         print(f"Exported {count} books to {args.destination}")
+    elif args.command == "export-wanted-list":
+        count = export_wanted_list(args.database, args.destination)
+        print(f"Exported {count} wanted books to {args.destination}")
     else:
         count = export_html(args.database, args.destination, args.source_root)
         print(f"Exported {count} books to {args.destination}")
