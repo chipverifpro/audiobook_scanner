@@ -1037,7 +1037,7 @@ function closeDetails(id) {
             document.append(
                 f'<article class="series-detail" id="{wanted_detail_id}" hidden><button class="close-button" type="button" '
                 f'onclick="closeDetails(\'{wanted_detail_id}\')" aria-label="Close wanted books">&times;</button>'
-                f'<div class="series-description">{wanted_text}</div></article>'
+                f'<h3>Wanted:</h3><div class="series-description">{wanted_text}</div></article>'
             )
         if series_info_path:
             series_text = series_record["series_info_text"] or ''
