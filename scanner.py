@@ -421,11 +421,14 @@ def audio_files(root: Path) -> Iterable[Path]:
 
 def report_progress(totals: dict[str, int]) -> None:
     """Show useful scan progress without reopening any source files."""
-    print(
+    message = (
         "Progress — tracks: {found} seen, {scanned} scanned, {unchanged} unchanged, "
-        "{errors} errors; books: {books}.".format(**totals),
-        flush=True,
+        "{errors} errors; books: {books}.".format(**totals)
     )
+    if sys.stdout.isatty():
+        print("\r" + message, end="", flush=True)
+    else:
+        print(message, flush=True)
 
 
 def remove_missing_entries(
@@ -623,6 +626,8 @@ def scan(
         connection.commit()
         return totals
     finally:
+        if sys.stdout.isatty() and progress_every and totals["found"] >= progress_every:
+            print(flush=True)
         connection.close()
 
 
@@ -753,7 +758,7 @@ def export_wanted_list(database: Path, destination: Path) -> int:
             formatted = (f"{number}. " if number else "") + title
             if year:
                 formatted += f" ({year})"
-            lines.append(f"     {formatted}")
+            lines.append(f"  {formatted}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
         return len(rows)
@@ -944,7 +949,7 @@ def export_html(database: Path, destination: Path, source_root_override: Path | 
 <style>
 :root { color-scheme: light dark; font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.25; }
 body { margin: 0 auto; max-width: 1060px; padding: .75rem; background: #f7f7f7; color: #202124; }
-h1 { margin: .2rem 0 .8rem; font-size: 1.5rem; } h3 { margin: 0 0 .5rem; font-size: 1.1rem; } .library { margin: 1.25rem 0; } .series { margin: .8rem 0; }
+h1 { margin: .2rem 0 .8rem; font-size: 1.5rem; } h3 { margin: 0.5rem 0 .5rem; font-size: 1.1rem; } .library { margin: 1.25rem 0; } .series { margin: .8rem 0; }
 .library > h2 { margin: 0; padding: .45rem .65rem; font-size: 1.3rem; background: #cfe6ff; color: #17212b; border-radius: .25rem; }
 .series-heading { display: flex; align-items: center; min-height: 1.6rem; padding: .4rem .6rem; font-size: 1.15rem; background: #99ffcc; color: #17221d; border-radius: .25rem; }
 .series-heading h3 { margin: 0; font-size: inherit; }.series-link { color: inherit; cursor: pointer; text-decoration: underline; }.series-complete-badge { display: block; height: 1.6rem; width: auto; max-width: 2.15rem; margin-left: auto; object-fit: contain; transform: scale(2.0); transform-origin: right center; }
