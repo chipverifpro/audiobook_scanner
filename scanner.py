@@ -42,6 +42,7 @@ SERIES_BADGE_FILENAMES = {
     "poetry": "poetry_small.png", 
     "public": "public_domain_small.png",
     "podcast": "podcast_small.png",
+    "roleplaying": "roleplaying_small.png",
 }
 
 

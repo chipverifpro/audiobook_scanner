@@ -136,7 +136,7 @@ source-relative filename and contents are stored once in the `series_info`
 database table.
 The first line can include any number of case-insensitive badge keywords:
 `CHILDREN` (or `CHIDREN`), `FICTION`, `MOVIE`, `NONFICTION`, `POETRY`,
-`PUBLIC`, `PODCAST`, `BROKEN`, `MISSING`, `ONGOING`, `COMPLETE`, and `SOLO`.
+`PUBLIC`, `PODCAST`, `ROLEPLAYING`, `BROKEN`, `MISSING`, `ONGOING`, `COMPLETE`, and `SOLO`.
 Prefix one with `-` to suppress it, including a badge inferred from the path.
 If a keyword appears more than once, the last occurrence wins. Recognized
 keywords are removed from the stored series text; other text is retained.
